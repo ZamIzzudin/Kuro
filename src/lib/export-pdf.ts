@@ -2,7 +2,7 @@
 // Template HTML di-render server-side lalu dicetak ke PDF via Puppeteer (chromium sistem).
 // Dokumen hanya boleh memuat konten dari DB (bukan input mentah user) — nilai di-escape.
 import { existsSync } from 'fs'
-import { formatDateWIB, formatMinutes, formatWIB, periodLabel } from './time'
+import { formatDateWIB, formatMinutes, formatWIB } from './time'
 import type { ReportResponse, ReportUser } from './reports'
 
 /** Lokasi umum browser headless (dipakai bila env tidak diset — mis. saat dev lokal) */
@@ -120,7 +120,7 @@ function userBlock(u: ReportUser): string {
 
 /** HTML lengkap laporan bulanan (satu bagian per freelancer) */
 export function buildReportHtml(report: ReportResponse): string {
-  const label = periodLabel(report.period.year, report.period.month)
+  const label = report.period.label
   const generated = formatWIB(new Date())
 
   return `<!doctype html>

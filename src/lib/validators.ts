@@ -365,15 +365,49 @@ export const periodQuerySchema = z.object({
   month: z.coerce.number().int().min(1).max(12).optional(),
 })
 
-export const reportQuerySchema = z.object({
-  year: z.coerce.number().int().min(2000).max(2100),
-  month: z.coerce.number().int().min(1).max(12),
-  userIds: z.string().optional(),
-})
+const dateField = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal harus yyyy-MM-dd')
 
-export const exportQuerySchema = reportQuerySchema.extend({
-  format: z.enum(['xlsx', 'pdf'], { errorMap: () => ({ message: 'Format export tidak valid' }) }),
-})
+/** Bentuk field query rekap: rentang tanggal (from/to) ATAU periode bulanan (year/month) */
+const reportRangeShape = {
+  year: z.coerce.number().int().min(2000).max(2100).optional(),
+  month: z.coerce.number().int().min(1).max(12).optional(),
+  from: dateField.optional(),
+  to: dateField.optional(),
+  userIds: z.string().optional(),
+}
+
+const refineReportRange = (
+  v: { year?: number; month?: number; from?: string; to?: string },
+  ctx: z.RefinementCtx
+) => {
+  if (v.from && v.to) {
+    const a = new Date(`${v.from}T00:00:00Z`).getTime()
+    const b = new Date(`${v.to}T00:00:00Z`).getTime()
+    if (Number.isNaN(a) || Number.isNaN(b)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['from'], message: 'Tanggal tidak valid' })
+    } else if (a > b) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: 'Tanggal akhir harus ≥ tanggal awal' })
+    } else if ((b - a) / 86_400_000 > 400) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: 'Rentang maksimal 400 hari' })
+    }
+  } else if (v.from || v.to) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['from'], message: 'from dan to harus diisi bersamaan' })
+  } else if (v.year === undefined || v.month === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['year'], message: 'Periode (year/month) atau rentang (from/to) wajib diisi' })
+  }
+}
+
+/** Query rekap — rentang tanggal kustom ATAU bulan (fallback) */
+export const reportQuerySchema = z.object(reportRangeShape).superRefine(refineReportRange)
+
+export const exportQuerySchema = z
+  .object({
+    ...reportRangeShape,
+    format: z.enum(['xlsx', 'pdf'], { errorMap: () => ({ message: 'Format export tidak valid' }) }),
+  })
+  .superRefine(refineReportRange)
 
 export const periodLockCreateSchema = z.object({
   year: yearField,

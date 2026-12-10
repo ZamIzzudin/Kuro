@@ -1,7 +1,7 @@
 // Kuro — export XLSX rekap bulanan (Fase 5 / F5)
 // Sheet: Ringkasan (per freelancer) + Rincian (per hari/per task) + Per Project + Per Jenis Pekerjaan.
 import ExcelJS from 'exceljs'
-import { formatWIB, formatMinutes, periodLabel } from './time'
+import { formatWIB, formatMinutes } from './time'
 import type { ReportResponse } from './reports'
 
 const BRAND = 'FF8B2FF2'
@@ -54,7 +54,7 @@ export async function buildReportXlsx(report: ReportResponse): Promise<Buffer> {
   const wb = new ExcelJS.Workbook()
   wb.creator = 'Kuro'
   wb.created = new Date()
-  const label = periodLabel(report.period.year, report.period.month)
+  const label = report.period.label
 
   // ===== Sheet 1: Ringkasan per freelancer =====
   const summary = addSheet(wb, 'Ringkasan', `Rekap Jam Kerja — ${label}`, [

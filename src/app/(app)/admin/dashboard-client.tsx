@@ -1,10 +1,13 @@
 'use client'
 
 // Dashboard admin (Fase 4 / F4) — live status, ringkasan, chart 30 hari,
-// activity feed, task per status & overdue. Polling 30 detik via SWR.
+// cumulative flow, activity feed, task per status & overdue. Polling 30 detik via SWR.
+import { useState } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -22,14 +25,15 @@ import {
   ListChecks,
   RefreshCw,
   Timer,
+  TrendingUp,
   UserCheck,
 } from 'lucide-react'
-import { Button, Spinner } from '@/components/ui'
+import { Button, FieldLabel, Select, Spinner } from '@/components/ui'
 import { TaskStatusDonut } from '@/components/status-donut'
 import { fetcher } from '@/lib/client'
 import { useElapsedSeconds } from '@/hooks/use-elapsed'
 import { formatDateShortWIB, formatMinutes, formatTimer, formatWIB } from '@/lib/time'
-import type { ChartResponse, DashboardSummary, FeedItem, LiveSession } from '@/lib/dashboard'
+import type { ChartResponse, CumulativeFlowResponse, DashboardSummary, FeedItem, LiveSession } from '@/lib/dashboard'
 import type { TaskStatus } from '@prisma/client'
 
 const POLL = 30_000
@@ -46,6 +50,16 @@ const EMPTY_STATUS_COUNTS: Record<TaskStatus, number> = {
 
 /** Warna seri per user (hex agar aman untuk recharts) */
 const SERIES_COLORS = ['#8B2FF2', '#2F6FED', '#1FB673', '#F0932B', '#D926C8', '#9291A0', '#EF4444']
+
+/** Meta seri cumulative flow — urutan stack: done (bawah) → todo (atas) */
+const FLOW_META: Record<TaskStatus, { label: string; color: string }> = {
+  todo: { label: 'To Do', color: '#9291A0' },
+  in_progress: { label: 'On Progress', color: '#2F6FED' },
+  review: { label: 'Review', color: '#F0932B' },
+  revision: { label: 'Revisi', color: '#8B2FF2' },
+  done: { label: 'Done', color: '#1FB673' },
+}
+const FLOW_STACK_ORDER: TaskStatus[] = ['done', 'revision', 'review', 'in_progress', 'todo']
 
 const ACTION_META: Record<string, string> = {
   clock_in: 'Clock In',
@@ -71,6 +85,8 @@ const ACTION_META: Record<string, string> = {
 }
 
 export function DashboardClient() {
+  const [flowProject, setFlowProject] = useState('all')
+
   const liveReq = useSWR<{ sessions: LiveSession[] }>('/api/dashboard/live', fetcher, {
     refreshInterval: POLL,
   })
@@ -85,6 +101,15 @@ export function DashboardClient() {
     fetcher,
     { refreshInterval: POLL }
   )
+  const projectsReq = useSWR<{ projects: Array<{ id: string; name: string }> }>(
+    '/api/projects',
+    fetcher,
+  )
+  const flowReq = useSWR<CumulativeFlowResponse>(
+    `/api/dashboard/cumulative-flow?projectId=${flowProject}&days=30`,
+    fetcher,
+    { refreshInterval: POLL }
+  )
 
   const sessions = liveReq.data?.sessions ?? []
   const summary = summaryReq.data
@@ -96,6 +121,7 @@ export function DashboardClient() {
     summaryReq.mutate()
     chartReq.mutate()
     feedReq.mutate()
+    flowReq.mutate()
   }
 
   const anyLoading = liveReq.isLoading || summaryReq.isLoading
@@ -209,6 +235,54 @@ export function DashboardClient() {
           </div>
         ) : (
           <WorkChart chart={chartReq.data!} />
+        )}
+      </section>
+
+      {/* Cumulative Flow Diagram */}
+      <section className="mt-6 rounded-lg border border-line bg-surface p-5 shadow-soft">
+        <div className="mb-4 flex flex-wrap items-end gap-3">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="h-4 w-4 text-ink-500" />
+            <h2 className="font-heading text-[15px] font-bold text-ink-900">Cumulative Flow</h2>
+          </div>
+          <span className="pb-0.5 text-[12.5px] text-ink-500">
+            subtask per status · akhir hari (WIB) · 30 hari terakhir
+          </span>
+          <div className="ml-auto w-[220px]">
+            <FieldLabel htmlFor="cfd-project">Project</FieldLabel>
+            <Select
+              id="cfd-project"
+              value={flowProject}
+              onChange={(e) => setFlowProject(e.target.value)}
+            >
+              <option value="all">Semua Project</option>
+              {(projectsReq.data?.projects ?? []).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
+
+        {flowReq.isLoading ? (
+          <div className="flex h-[300px] items-center justify-center text-ink-400">
+            <Spinner /> <span className="ml-3 text-sm font-semibold">Memuat cumulative flow…</span>
+          </div>
+        ) : flowReq.error ? (
+          <div className="flex h-[300px] items-center justify-center text-[13px] font-semibold text-ink-400">
+            Gagal memuat cumulative flow.
+          </div>
+        ) : (flowReq.data?.series ?? []).every((s) => s.counts.every((c) => c === 0)) ? (
+          <div className="flex h-[300px] flex-col items-center justify-center text-center">
+            <TrendingUp className="h-6 w-6 text-ink-300" />
+            <p className="mt-2.5 text-sm font-bold text-ink-700">Belum ada data subtask</p>
+            <p className="mt-0.5 text-[13px] text-ink-500">
+              Diagram akan terisi setelah ada subtask pada project terpilih.
+            </p>
+          </div>
+        ) : (
+          <CumulativeFlowChart flow={flowReq.data!} />
         )}
       </section>
 
@@ -404,6 +478,63 @@ function WorkChart({ chart }: { chart: ChartResponse }) {
             />
           ))}
         </BarChart>
+      </ResponsiveContainer>
+    </div>
+  )
+}
+
+function CumulativeFlowChart({ flow }: { flow: CumulativeFlowResponse }) {
+  // Satu baris per hari: jumlah subtask per status (angka kumulatif end-of-day)
+  const data = flow.days.map((day, i) => {
+    const row: Record<string, string | number> = { day }
+    for (const s of flow.series) row[FLOW_META[s.status].label] = s.counts[i]
+    return row
+  })
+
+  return (
+    <div className="h-[300px] w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={data} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#F0EFF4" vertical={false} />
+          <XAxis
+            dataKey="day"
+            tickFormatter={(v: string) => formatDateShortWIB(`${v}T00:00:00Z`)}
+            tick={{ fontSize: 11, fill: '#9291A0' }}
+            tickLine={false}
+            axisLine={{ stroke: '#E9E8EE' }}
+            minTickGap={24}
+          />
+          <YAxis
+            allowDecimals={false}
+            tick={{ fontSize: 11, fill: '#9291A0' }}
+            tickLine={false}
+            axisLine={false}
+            width={40}
+          />
+          <Tooltip
+            labelFormatter={(v: string) => formatDateShortWIB(`${v}T00:00:00Z`)}
+            formatter={(value: number | string, name: string) => [value, name]}
+            contentStyle={{
+              borderRadius: 12,
+              border: '1px solid #E9E8EE',
+              fontSize: 12,
+              boxShadow: '0 6px 20px -8px rgba(20,18,32,0.10)',
+            }}
+          />
+          <Legend wrapperStyle={{ fontSize: 12 }} iconType="circle" iconSize={8} />
+          {FLOW_STACK_ORDER.map((status) => (
+            <Area
+              key={status}
+              type="monotone"
+              dataKey={FLOW_META[status].label}
+              stackId="flow"
+              stroke={FLOW_META[status].color}
+              fill={FLOW_META[status].color}
+              fillOpacity={0.72}
+              strokeWidth={0}
+            />
+          ))}
+        </AreaChart>
       </ResponsiveContainer>
     </div>
   )

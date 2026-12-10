@@ -94,3 +94,11 @@ export const MONTH_NAMES = [
 export function periodLabel(year: number, month: number): string {
   return `${MONTH_NAMES[month - 1]} ${year}`
 }
+
+/** Label rentang tanggal, contoh: "01 Nov 2026 – 15 Nov 2026" (yyyy-MM-dd WIB) */
+export function rangeLabel(from: string, to: string): string {
+  const sameDay = from === to
+  return sameDay
+    ? formatDateWIB(`${from}T00:00:00Z`)
+    : `${formatDateWIB(`${from}T00:00:00Z`)} – ${formatDateWIB(`${to}T00:00:00Z`)}`
+}

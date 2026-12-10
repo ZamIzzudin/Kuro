@@ -2,12 +2,17 @@
 //
 // Query:
 // - projectId  : batasi ke satu project ('all'/kosong = semua)
-// - scope      : 'active' (default) = sprint aktif; 'backlog' = di luar sprint
+// - scope      : 'active' (default) = sprint aktif; 'backlog' = di luar sprint aktif
+//                (task tanpa sprint ATAU di sprint yang belum dimulai/planned)
 // - includeDone: '1' = ikutkan subtask Done (dipakai papan kanban bucket)
 //
 // Scope freelancer (rule #12): hanya subtask miliknya ATAU subtask unassigned yang
 // boleh ia ambil (task di pool assignee-nya / project tempat ia member). Subtask milik
 // freelancer lain TIDAK pernah muncul di sini.
+//
+// Catatan: task yang di-assign langsung ke freelancer di sprint PLANNED tetap tampil
+// pada scope 'backlog' (read-only) — freelancer tahu pekerjaan mendatang, tapi belum
+// bisa mengerjakannya (clock-in & perubahan status di-guard sprint aktif di server).
 import type { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
@@ -23,9 +28,12 @@ export async function GET(req: Request) {
   const scope = sp.get('scope') === 'backlog' ? 'backlog' : 'active'
   const includeDone = sp.get('includeDone') === '1'
 
-  const taskFilter: Prisma.TaskWhereInput = {
-    ...(scope === 'backlog' ? { sprintId: null } : { sprint: { status: 'active' } }),
-  }
+  // 'active' = sprint aktif (bisa dikerjakan); 'backlog' = tanpa sprint ATAU sprint planned
+  // (read-only — termasuk task yang sudah di-assign tapi sprintnya belum dimulai)
+  const taskFilter: Prisma.TaskWhereInput =
+    scope === 'backlog'
+      ? { OR: [{ sprintId: null }, { sprint: { status: 'planned' } }] }
+      : { sprint: { status: 'active' } }
 
   if (projectId && projectId !== 'all') taskFilter.projectId = projectId
 

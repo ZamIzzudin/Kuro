@@ -4,7 +4,8 @@
 // Hanya menampilkan subtask yang berada dalam jangkauan freelancer ini:
 // subtask miliknya ATAU subtask tanpa assignee yang bisa ia ambil (bucket bersama).
 // Subtask milik freelancer lain tidak pernah muncul di sini.
-// Dua scope: Sprint Aktif (default, bisa dikerjakan) dan Backlog (read-only).
+// Dua scope: Sprint Aktif (default, bisa dikerjakan) dan Belum Aktif
+// (task backlog + task di sprint planned — read-only, termasuk yang sudah di-assign).
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
@@ -36,7 +37,9 @@ type AvailableSubtask = SubtaskItem & {
     | "workType"
     | "requester"
     | "project"
-  >;
+  > & {
+    sprint: { id: string; name: string; status: string } | null;
+  };
 };
 
 export function BucketClient() {
@@ -118,7 +121,7 @@ export function BucketClient() {
           </p>
         </div>
 
-        {/* Dua konsep filter: Sprint Aktif (default) & Backlog */}
+        {/* Dua konsep filter: Sprint Aktif (default) & Belum Aktif (backlog + sprint planned) */}
         <div className="flex rounded-full bg-surface-2 p-1 ring-1 ring-line">
           {(["active", "backlog"] as Scope[]).map((s) => (
             <button
@@ -129,7 +132,7 @@ export function BucketClient() {
                 scope === s ? "bg-brand-1 text-white" : "text-ink-500 hover:text-ink-900",
               )}
             >
-              {s === "active" ? "Sprint Aktif" : "Backlog"}
+              {s === "active" ? "Sprint Aktif" : "Belum Aktif"}
             </button>
           ))}
         </div>
@@ -149,7 +152,8 @@ export function BucketClient() {
 
       {scope === "backlog" && (
         <div className="mt-4 rounded-lg border border-line bg-surface-2/60 px-4 py-3 text-[12.5px] font-semibold text-ink-500">
-          Task backlog belum masuk sprint aktif — belum bisa dikerjakan. Kartu hanya sebagai informasi.
+          Task di sini belum bisa dikerjakan — masih di backlog atau sprintnya belum dimulai
+          (termasuk task yang sudah di-assign ke Anda). Kartu hanya sebagai informasi.
         </div>
       )}
 
@@ -172,12 +176,12 @@ export function BucketClient() {
         <div className="mt-6 rounded-xl border border-line bg-surface py-20 text-center shadow-sm">
           <FolderKanban className="mx-auto h-8 w-8 text-ink-300" />
           <p className="mt-3 font-heading text-[16px] font-bold text-ink-900">
-            {scope === "backlog" ? "Backlog kosong" : "Belum ada subtask untuk Anda di sprint aktif"}
+            {scope === "backlog" ? "Tidak ada task belum aktif" : "Belum ada subtask untuk Anda di sprint aktif"}
           </p>
           <p className="mx-auto mt-1.5 max-w-sm text-sm text-ink-500">
             {scope === "backlog"
-              ? "Semua task sudah masuk sprint."
-              : "Subtask akan muncul setelah admin memasukkannya ke sprint aktif dan menugaskannya ke Anda (atau membiarkannya bisa diambil)."}
+              ? "Tidak ada task di backlog atau sprint yang belum dimulai untuk Anda."
+              : "Subtask muncul setelah task masuk sprint aktif. Task backlog / sprint mendatang yang sudah ditugaskan ke Anda ada di tab “Belum Aktif”."}
           </p>
         </div>
       ) : (
@@ -277,6 +281,9 @@ function SubtaskCard({
   onOpenDetail: () => void;
 }) {
   const task = st.task;
+  // Workable = task berada di sprint aktif (bisa dikerjakan / clock in).
+  // Task backlog atau sprint planned hanya informasi.
+  const workable = task.sprint?.status === "active";
   return (
     <article
       draggable={draggable && !busy}
@@ -298,7 +305,9 @@ function SubtaskCard({
           {task.workType.name}
         </span>
         {st.assignee ? (
-          <span className="truncate text-[11px] font-bold text-ink-500">{st.assignee.name}</span>
+          <span className="truncate text-[11px] font-bold text-ink-500" title={st.assignee.name}>
+            {st.assignee.name}
+          </span>
         ) : (
           <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-brand-1">
             Bisa diambil
@@ -307,10 +316,12 @@ function SubtaskCard({
       </div>
 
       <button type="button" onClick={onOpenDetail} className="mt-2 block w-full text-left" title="Lihat detail subtask">
-        <h3 className="line-clamp-2 text-[14px] font-bold leading-snug text-ink-900 hover:text-brand-1">
+        <h3 className="line-clamp-2 text-[14px] font-bold leading-snug text-ink-900 hover:text-brand-1" title={st.title}>
           {st.title}
         </h3>
-        <p className="mt-0.5 truncate text-[11.5px] text-ink-400">{task.title}</p>
+        <p className="mt-0.5 truncate text-[11.5px] text-ink-400" title={task.title}>
+          {task.title}
+        </p>
       </button>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -323,13 +334,21 @@ function SubtaskCard({
       </div>
 
       <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-line-soft pt-3">
-        {owned && st.status === "done" && <span className="text-[12px] font-bold text-ink-400">Selesai</span>}
-        <Link
-          href="/home"
-          className="ml-auto inline-flex items-center gap-1 text-[12.5px] font-bold text-brand-1 hover:underline"
-        >
-          Kerjakan <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
+        {!workable ? (
+          <span className="text-[12px] font-bold text-ink-400" title={task.sprint?.name}>
+            {task.sprint ? `Sprint belum dimulai — ${task.sprint.name}` : "Backlog — belum masuk sprint"}
+          </span>
+        ) : (
+          owned && st.status === "done" && <span className="text-[12px] font-bold text-ink-400">Selesai</span>
+        )}
+        {workable && (
+          <Link
+            href="/home"
+            className="ml-auto inline-flex items-center gap-1 text-[12.5px] font-bold text-brand-1 hover:underline"
+          >
+            Kerjakan <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        )}
       </div>
     </article>
   );

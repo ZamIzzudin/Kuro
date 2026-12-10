@@ -587,11 +587,8 @@ function AssignTasksSheet({
   );
   const all = useMemo(() => tasksReq.data?.tasks ?? [], [tasksReq.data]);
   const inSprint = useMemo(() => all.filter((t) => t.sprintId === sprint?.id), [all, sprint?.id]);
-  const inOtherSprint = useMemo(
-    () => all.filter((t) => t.sprintId !== null && t.sprintId !== sprint?.id),
-    [all, sprint?.id],
-  );
-  const backlog = useMemo(() => all.filter((t) => t.sprintId === null), [all]);
+  // Semua task di luar sprint ini — Backlog MAUPUN sprint lain (bisa dipindah ke sini).
+  const addable = useMemo(() => all.filter((t) => t.sprintId !== sprint?.id), [all, sprint?.id]);
 
   const [addIds, setAddIds] = useState<string[]>([]);
   const [removeIds, setRemoveIds] = useState<string[]>([]);
@@ -632,7 +629,8 @@ function AssignTasksSheet({
       <div className="space-y-4">
         <p className="text-sm text-ink-700">
           Atur task untuk <span className="font-bold">“{sprint?.name}”</span>. Task baru selalu dibuat di{" "}
-          <span className="font-bold">Backlog</span>; di sini task Backlog dipilih untuk masuk sprint.
+          <span className="font-bold">Backlog</span>. Task dari Backlog <em>atau sprint lain</em> dapat
+          dicentang untuk masuk ke sprint ini — task dari sprint lain akan dipindahkan ke sini.
         </p>
 
         {tasksReq.isLoading ? (
@@ -667,14 +665,14 @@ function AssignTasksSheet({
             </div>
 
             <div>
-              <FieldLabel>Task Backlog ({backlog.length})</FieldLabel>
-              {backlog.length === 0 ? (
+              <FieldLabel>Tambah / pindahkan task ke sprint ini ({addable.length})</FieldLabel>
+              {addable.length === 0 ? (
                 <p className="rounded-md border border-dashed border-line px-4 py-3 text-center text-[12.5px] font-semibold text-ink-400">
-                  Tidak ada task di Backlog.
+                  Semua task project sudah berada di sprint ini.
                 </p>
               ) : (
                 <div className="max-h-60 divide-y divide-line-soft overflow-y-auto rounded-md border border-line">
-                  {backlog.map((t) => (
+                  {addable.map((t) => (
                     <label key={t.id} className="flex items-center gap-3 px-3 py-2.5 text-[13px]">
                       <input
                         type="checkbox"
@@ -683,19 +681,25 @@ function AssignTasksSheet({
                         onChange={() => toggleAdd(t.id)}
                       />
                       <span className="min-w-0 flex-1 truncate font-semibold text-ink-900">{t.title}</span>
+                      <span
+                        className={cn(
+                          "shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-wide ring-1",
+                          t.sprint
+                            ? "bg-surface-2 text-ink-500 ring-line"
+                            : "bg-pri-lowbg text-pri-low ring-pri-low/25",
+                        )}
+                      >
+                        {t.sprint ? t.sprint.name : "Backlog"}
+                      </span>
                       <StatusPill status={t.status} />
                     </label>
                   ))}
                 </div>
               )}
-              <p className="mt-1.5 text-[12px] text-ink-400">Centang untuk menambahkan ke sprint ini.</p>
-            </div>
-
-            {inOtherSprint.length > 0 && (
-              <p className="text-[12px] text-ink-400">
-                {inOtherSprint.length} task berada di sprint lain (tidak ditampilkan).
+              <p className="mt-1.5 text-[12px] text-ink-400">
+                Centang untuk memasukkan task ke sprint ini (task dari sprint lain otomatis dipindah).
               </p>
-            )}
+            </div>
           </>
         )}
 

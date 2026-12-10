@@ -10,25 +10,44 @@ import {
   FileSpreadsheet,
   FileText,
   Lock,
-  LockOpen,
   Users,
 } from 'lucide-react'
-import { Button, ErrorNote, FieldLabel, Select, Spinner, Textarea, Tooltip } from '@/components/ui'
+import { Button, ErrorNote, FieldLabel, Input, Spinner, Textarea, Tooltip } from '@/components/ui'
 import { Sheet } from '@/components/sheet'
 import { apiSend, fetcher } from '@/lib/client'
-import { MONTH_NAMES, formatMinutes, formatWIB, periodLabel } from '@/lib/time'
+import { formatMinutes, formatWIB, periodLabel } from '@/lib/time'
 import type { PeriodLockItem, ReportResponse, ReportUser } from '@/lib/reports'
 import type { Role } from '@/lib/roles'
 
 type UserOption = { id: string; name: string; role: Role; isActive: boolean }
 
+/** yyyy-MM-dd hari ini (WIB) */
+function todayStr(): string {
+  return formatWIB(new Date(), 'yyyy-MM-dd')
+}
+
+/** Batas awal & akhir sebuah bulan sebagai yyyy-MM-dd */
+function monthBounds(year: number, month: number): { from: string; to: string } {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  return { from: `${year}-${pad(month)}-01`, to: `${year}-${pad(month)}-${pad(last)}` }
+}
+
+/** Geser tanggal yyyy-MM-dd sebanyak N hari */
+function shiftDays(dateStr: string, days: number): string {
+  const d = new Date(`${dateStr}T00:00:00Z`).getTime()
+  return new Date(d + days * 86_400_000).toISOString().slice(0, 10)
+}
+
 export function ReportsClient() {
   const now = new Date()
   const currentYear = Number(formatWIB(now, 'yyyy'))
   const currentMonth = Number(formatWIB(now, 'MM'))
+  const thisMonth = monthBounds(currentYear, currentMonth)
 
-  const [year, setYear] = useState(currentYear)
-  const [month, setMonth] = useState(currentMonth)
+  // Rentang tanggal (yyyy-MM-dd WIB) — default bulan berjalan
+  const [from, setFrom] = useState(thisMonth.from)
+  const [to, setTo] = useState(thisMonth.to)
   const [selected, setSelected] = useState<string[]>([])
   const [expanded, setExpanded] = useState<string | null>(null)
   const [unlockTarget, setUnlockTarget] = useState<PeriodLockItem | null>(null)
@@ -39,19 +58,44 @@ export function ReportsClient() {
   const locksReq = useSWR<{ locks: PeriodLockItem[] }>('/api/period-locks', fetcher)
 
   const qs = useMemo(() => {
-    const p = new URLSearchParams({ year: String(year), month: String(month) })
+    const p = new URLSearchParams({ from, to })
     if (selected.length) p.set('userIds', selected.join(','))
     return p.toString()
-  }, [year, month, selected])
+  }, [from, to, selected])
 
   const reportReq = useSWR<ReportResponse>(`/api/reports/summary?${qs}`, fetcher)
   const report = reportReq.data
 
   const freelancers = (usersReq.data?.users ?? []).filter((u) => u.role === 'freelancer')
-  const locks = locksReq.data?.locks ?? []
-  const activeLock = locks.find((l) => l.year === year && l.month === month) ?? null
+  const locks = useMemo(() => locksReq.data?.locks ?? [], [locksReq.data])
 
-  const years = Array.from({ length: 5 }, (_, i) => currentYear - i)
+  /** Bulan-bulan yang tercakup rentang saat ini (untuk period lock) */
+  const rangeMonths = useMemo(() => {
+    const out: Array<{ year: number; month: number }> = []
+    const [fy, fm] = from.split('-').map(Number)
+    const [ty, tm] = to.split('-').map(Number)
+    let y = fy
+    let m = fm
+    let guard = 0
+    while ((y < ty || (y === ty && m <= tm)) && guard++ < 400) {
+      out.push({ year: y, month: m })
+      m += 1
+      if (m > 12) {
+        m = 1
+        y += 1
+      }
+    }
+    return out
+  }, [from, to])
+
+  const locksByMonth = useMemo(() => {
+    const map = new Map<string, PeriodLockItem>()
+    for (const l of locks) map.set(`${l.year}-${l.month}`, l)
+    return map
+  }, [locks])
+
+  const unlockedMonths = rangeMonths.filter((mm) => !locksByMonth.get(`${mm.year}-${mm.month}`))
+  const allLocked = rangeMonths.length > 0 && unlockedMonths.length === 0
 
   function toggleUser(id: string) {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
@@ -62,12 +106,21 @@ export function ReportsClient() {
   }
 
   async function lockPeriod() {
+    if (unlockedMonths.length === 0) return
     setLocking(true)
     setBanner(null)
     try {
-      await apiSend('/api/period-locks', 'POST', { year, month })
+      for (const mm of unlockedMonths) {
+        await apiSend('/api/period-locks', 'POST', { year: mm.year, month: mm.month })
+      }
       await locksReq.mutate()
-      setBanner({ type: 'ok', text: `Periode ${periodLabel(year, month)} berhasil dikunci.` })
+      setBanner({
+        type: 'ok',
+        text:
+          unlockedMonths.length === 1
+            ? `Periode ${periodLabel(unlockedMonths[0].year, unlockedMonths[0].month)} berhasil dikunci.`
+            : `${unlockedMonths.length} bulan dalam rentang berhasil dikunci.`,
+      })
     } catch (e) {
       setBanner({ type: 'err', text: e instanceof Error ? e.message : 'Gagal mengunci periode' })
     } finally {
@@ -80,7 +133,7 @@ export function ReportsClient() {
       <div className="mb-5">
         <h1 className="font-heading text-[22px] font-extrabold">Rekap & Export</h1>
         <p className="mt-1 text-sm text-ink-500">
-          Rekap jam kerja bulanan per freelancer, unduh XLSX/PDF, dan kunci periode yang sudah final
+          Rekap jam kerja per rentang tanggal, unduh XLSX/PDF, dan kunci periode yang sudah final
         </p>
       </div>
 
@@ -99,25 +152,66 @@ export function ReportsClient() {
       {/* Filter periode */}
       <div className="rounded-lg border border-line bg-surface p-5 shadow-soft">
         <div className="flex flex-wrap items-end gap-4">
-          <div className="w-28">
-            <FieldLabel htmlFor="rp-month">Bulan</FieldLabel>
-            <Select id="rp-month" value={month} onChange={(e) => setMonth(Number(e.target.value))}>
-              {MONTH_NAMES.map((m, i) => (
-                <option key={m} value={i + 1}>
-                  {m}
-                </option>
-              ))}
-            </Select>
+          <div className="w-[168px]">
+            <FieldLabel htmlFor="rp-from">Dari tanggal</FieldLabel>
+            <Input
+              id="rp-from"
+              type="date"
+              value={from}
+              max={to}
+              onChange={(e) => {
+                const v = e.target.value
+                setFrom(v)
+                if (v && v > to) setTo(v)
+              }}
+            />
           </div>
-          <div className="w-28">
-            <FieldLabel htmlFor="rp-year">Tahun</FieldLabel>
-            <Select id="rp-year" value={year} onChange={(e) => setYear(Number(e.target.value))}>
-              {years.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </Select>
+          <div className="w-[168px]">
+            <FieldLabel htmlFor="rp-to">Sampai tanggal</FieldLabel>
+            <Input
+              id="rp-to"
+              type="date"
+              value={to}
+              min={from}
+              onChange={(e) => {
+                const v = e.target.value
+                setTo(v)
+                if (v && v < from) setFrom(v)
+              }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
+            {[
+              { label: 'Bulan ini', from: thisMonth.from, to: thisMonth.to },
+              { label: '30 hari terakhir', from: shiftDays(todayStr(), -29), to: todayStr() },
+              {
+                label: 'Bulan lalu',
+                from: monthBounds(
+                  currentMonth === 1 ? currentYear - 1 : currentYear,
+                  currentMonth === 1 ? 12 : currentMonth - 1
+                ).from,
+                to: monthBounds(
+                  currentMonth === 1 ? currentYear - 1 : currentYear,
+                  currentMonth === 1 ? 12 : currentMonth - 1
+                ).to,
+              },
+            ].map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => {
+                  setFrom(p.from)
+                  setTo(p.to)
+                }}
+                className={`rounded-full px-3 py-1.5 text-[12px] font-bold transition ${
+                  from === p.from && to === p.to
+                    ? 'bg-brand-1 text-white'
+                    : 'bg-surface text-ink-500 ring-1 ring-line hover:text-ink-900'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
           </div>
 
           <div className="min-w-[240px] flex-1">
@@ -171,29 +265,48 @@ export function ReportsClient() {
             <FileText className="h-4 w-4" /> Export PDF
           </Button>
 
-          <div className="ml-auto flex items-center gap-3">
-            {activeLock ? (
-              <>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FDF1E2] px-3 py-1 text-[11.5px] font-bold text-status-review">
-                  <Lock className="h-3 w-3" /> Terkunci {formatWIB(activeLock.lockedAt, 'dd MMM yyyy')}
-                </span>
-                <Button size="sm" variant="secondary" onClick={() => setUnlockTarget(activeLock)}>
-                  <LockOpen className="h-4 w-4" /> Buka Kunci
-                </Button>
-              </>
+          <div className="ml-auto flex flex-wrap items-center gap-3">
+            {rangeMonths.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {rangeMonths.map((mm) => {
+                  const lock = locksByMonth.get(`${mm.year}-${mm.month}`)
+                  return lock ? (
+                    <span
+                      key={`${mm.year}-${mm.month}`}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#FDF1E2] px-3 py-1 text-[11.5px] font-bold text-status-review"
+                    >
+                      <Lock className="h-3 w-3" /> {periodLabel(mm.year, mm.month)}
+                    </span>
+                  ) : (
+                    <span
+                      key={`${mm.year}-${mm.month}`}
+                      className="inline-flex items-center rounded-full bg-surface-2 px-3 py-1 text-[11.5px] font-bold text-ink-400 ring-1 ring-line"
+                    >
+                      {periodLabel(mm.year, mm.month)}
+                    </span>
+                  )
+                })}
+              </div>
+            )}
+            {allLocked ? (
+              <span className="text-[12px] font-semibold text-status-review">
+                Semua bulan dalam rentang terkunci
+              </span>
             ) : (
               <Button size="sm" variant="secondary" onClick={lockPeriod} loading={locking}>
-                <Lock className="h-4 w-4" /> Kunci Periode Ini
+                <Lock className="h-4 w-4" />
+                {unlockedMonths.length === 1
+                  ? 'Kunci Periode Ini'
+                  : `Kunci ${unlockedMonths.length} Bulan`}
               </Button>
             )}
           </div>
         </div>
 
-        {activeLock && (
+        {rangeMonths.length > 0 && unlockedMonths.length < rangeMonths.length && (
           <p className="mt-2 text-[12px] text-ink-500">
-            Terkunci oleh {activeLock.lockedBy.name}
-            {activeLock.note ? ` — ${activeLock.note}` : ''}. Freelancer tidak dapat mengubah jam kerja
-            pada periode ini.
+            Kunci periode tetap per bulan — bulan bertanda gembok di atas tidak dapat diubah
+            freelancer. Rentang yang melintasi beberapa bulan akan mengunci semua bulannya.
           </p>
         )}
       </div>
@@ -220,7 +333,7 @@ export function ReportsClient() {
           <>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-heading text-[16px] font-bold text-ink-900">
-                Rekap {periodLabel(year, month)}
+                Rekap {report.period.label}
               </h2>
               <p className="text-[13px] text-ink-500">
                 Total <span className="font-extrabold text-ink-900">{formatMinutes(report.totalMinutes)}</span>{' '}

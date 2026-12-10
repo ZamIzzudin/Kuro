@@ -1,10 +1,9 @@
-// GET /api/reports/export?year=&month=&userIds=&format=xlsx|pdf — unduh rekap bulanan (admin)
+// GET /api/reports/export?from=&to=&userIds=&format=xlsx|pdf (atau year=&month=) — unduh rekap (admin)
 import { NextResponse } from 'next/server'
 import { requireApiUser } from '@/lib/auth'
-import { getReportSummary } from '@/lib/reports'
+import { getReportSummary, resolveReportPeriod } from '@/lib/reports'
 import { buildReportXlsx } from '@/lib/export-xlsx'
 import { buildReportHtml, buildReportPdf } from '@/lib/export-pdf'
-import { periodLabel } from '@/lib/time'
 import { exportQuerySchema } from '@/lib/validators'
 
 export async function GET(req: Request) {
@@ -13,8 +12,10 @@ export async function GET(req: Request) {
 
   const sp = new URL(req.url).searchParams
   const parsed = exportQuerySchema.safeParse({
-    year: sp.get('year'),
-    month: sp.get('month'),
+    year: sp.get('year') ?? undefined,
+    month: sp.get('month') ?? undefined,
+    from: sp.get('from') ?? undefined,
+    to: sp.get('to') ?? undefined,
     userIds: sp.get('userIds') ?? undefined,
     format: sp.get('format'),
   })
@@ -25,7 +26,7 @@ export async function GET(req: Request) {
     )
   }
 
-  const { year, month, userIds, format } = parsed.data
+  const { userIds, format } = parsed.data
   const ids = userIds
     ? userIds
         .split(',')
@@ -33,8 +34,9 @@ export async function GET(req: Request) {
         .filter(Boolean)
     : []
 
-  const report = await getReportSummary({ year, month }, ids)
-  const slug = `${periodLabel(year, month).toLowerCase().replace(/\s+/g, '-')}`
+  const period = resolveReportPeriod(parsed.data)
+  const report = await getReportSummary(period, ids)
+  const slug = period.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
   const filename = `kuro-rekap-${slug}.${format}`
 
   try {

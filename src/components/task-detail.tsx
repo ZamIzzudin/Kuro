@@ -234,8 +234,15 @@ export function TaskDetailSheet({
                     />
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13.5px] font-bold text-ink-900">{s.title}</p>
-                    <p className="mt-0.5 truncate text-[12px] text-ink-500">
+                    <p className="truncate text-[13.5px] font-bold text-ink-900" title={s.title}>
+                      {s.title}
+                    </p>
+                    <p
+                      className="mt-0.5 truncate text-[12px] text-ink-500"
+                      title={
+                        `${s.assignee?.name ?? 'Belum di-assign'} · ${formatMinutes(s.loggedMinutes)} tercatat`
+                      }
+                    >
                       {s.assignee?.name ?? 'Belum di-assign'} · {formatMinutes(s.loggedMinutes)} tercatat
                     </p>
                   </div>
@@ -312,19 +319,29 @@ function InfoRow({
   icon,
   label,
   children,
+  full,
 }: {
   icon: React.ReactNode
   label: string
   children: React.ReactNode
+  /** Bentang dua kolom (nilai panjang tetap satu baris penuh) */
+  full?: boolean
 }) {
   return (
-    <div className="flex items-start gap-2">
-      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-1">
-        {icon}
-      </span>
-      <div className="min-w-0">
-        <dt className="text-[11.5px] font-bold uppercase tracking-wide text-ink-400">{label}</dt>
-        <dd className="truncate text-[13.5px] font-semibold text-ink-900">{children}</dd>
+    <div className={full ? 'sm:col-span-2' : undefined}>
+      <div className="flex items-start gap-2">
+        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-1">
+          {icon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <dt className="text-[11.5px] font-bold uppercase tracking-wide text-ink-400">{label}</dt>
+          <dd
+            className="truncate text-[13.5px] font-semibold text-ink-900"
+            title={typeof children === 'string' ? children : undefined}
+          >
+            {children}
+          </dd>
+        </div>
       </div>
     </div>
   )

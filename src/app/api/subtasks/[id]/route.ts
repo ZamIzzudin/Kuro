@@ -45,6 +45,9 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
       task: {
         id: t.id,
         title: t.title,
+        // Deskripsi task induk (user story) + catatan revisi — perlu dilihat freelancer
+        description: t.description,
+        revisionNote: t.revisionNote,
         status: t.status,
         priority: t.priority,
         deadlineAt: t.deadlineAt.toISOString(),

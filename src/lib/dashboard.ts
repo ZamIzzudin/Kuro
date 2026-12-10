@@ -295,3 +295,131 @@ export async function getActivityFeed(
     nextCursor: hasMore ? page[page.length - 1].id : null,
   }
 }
+
+// ===== Cumulative Flow Diagram (CFD) =====
+// Menghitung jumlah SUBTASK per status untuk tiap hari (end-of-day WIB).
+// Status di masa lalu direkonstruksi dari gabungan sumber peristiwa:
+//   1. Subtask.createdAt            → lahir sebagai 'todo'
+//   2. TimeEntry.clockInAt          → 'in_progress' saat mulai dikerjakan
+//   3. TimeEntry.clockOutAt         → taskStatusAtCheckout (status saat selesai)
+//   4. ActivityLog subtask_status_changed / subtask_updated (perubahan manual/otomatis)
+//   5. ActivityLog task_revision_requested → subtask terpilih kembali ke 'revision'
+// Status TERKINI dari DB dipakai sebagai event penutup sehingga angka hari ini
+// selalu cocok dengan data sebenarnya.
+
+export type CumulativeFlowResponse = {
+  days: string[]
+  series: Array<{ status: TaskStatus; counts: number[] }>
+}
+
+const FLOW_STATUSES: TaskStatus[] = ['todo', 'in_progress', 'review', 'revision', 'done']
+
+type FlowEvent = { t: number; status: TaskStatus }
+
+export async function getCumulativeFlow(
+  projectId?: string,
+  days = 30
+): Promise<CumulativeFlowResponse> {
+  const total = Math.min(90, Math.max(7, days))
+  const now = new Date()
+  const start = wibDaysAgo(total - 1)
+
+  const dayKeys: string[] = []
+  for (let i = 0; i < total; i++) {
+    dayKeys.push(wibDayKey(new Date(start.getTime() + i * 86_400_000)))
+  }
+  /** batas akhir tiap hari (23:59:59.999 WIB) dalam epoch ms */
+  const dayEnds = dayKeys.map((k) => wibLocalToDate(`${k}T23:59:59.999`).getTime())
+
+  const empty = (): CumulativeFlowResponse => ({
+    days: dayKeys,
+    series: FLOW_STATUSES.map((status) => ({ status, counts: dayKeys.map(() => 0) })),
+  })
+
+  const subtasks = await db.subtask.findMany({
+    where: projectId ? { task: { projectId } } : undefined,
+    select: { id: true, taskId: true, createdAt: true, status: true },
+  })
+  if (subtasks.length === 0) return empty()
+
+  const subtaskIds = subtasks.map((s) => s.id)
+  const taskIds = Array.from(new Set(subtasks.map((s) => s.taskId)))
+
+  const [entries, statusLogs, revisionLogs] = await Promise.all([
+    db.timeEntry.findMany({
+      where: { subtaskId: { in: subtaskIds } },
+      select: { subtaskId: true, clockInAt: true, clockOutAt: true, taskStatusAtCheckout: true },
+    }),
+    db.activityLog.findMany({
+      where: {
+        entityType: 'subtask',
+        entityId: { in: subtaskIds },
+        action: { in: ['subtask_status_changed', 'subtask_updated'] },
+      },
+      select: { entityId: true, newValue: true, createdAt: true },
+    }),
+    db.activityLog.findMany({
+      where: { action: 'task_revision_requested', entityId: { in: taskIds } },
+      select: { newValue: true, createdAt: true },
+    }),
+  ])
+
+  // Susun garis waktu per subtask
+  const events = new Map<string, FlowEvent[]>()
+  for (const s of subtasks) {
+    events.set(s.id, [{ t: s.createdAt.getTime(), status: 'todo' }])
+  }
+
+  const push = (id: string, ev: FlowEvent) => events.get(id)?.push(ev)
+
+  for (const e of entries) {
+    push(e.subtaskId, { t: e.clockInAt.getTime(), status: 'in_progress' })
+    if (e.clockOutAt && e.taskStatusAtCheckout) {
+      push(e.subtaskId, { t: e.clockOutAt.getTime(), status: e.taskStatusAtCheckout })
+    }
+  }
+  for (const l of statusLogs) {
+    const status = (l.newValue as { status?: unknown } | null)?.status
+    if (typeof status === 'string' && FLOW_STATUSES.includes(status as TaskStatus)) {
+      push(l.entityId ?? '', { t: l.createdAt.getTime(), status: status as TaskStatus })
+    }
+  }
+  for (const l of revisionLogs) {
+    const ids = (l.newValue as { subtaskIds?: unknown } | null)?.subtaskIds
+    if (Array.isArray(ids)) {
+      for (const id of ids) {
+        if (typeof id === 'string') push(id, { t: l.createdAt.getTime(), status: 'revision' })
+      }
+    }
+  }
+
+  // Event penutup: pastikan status terakhir = status terkini di DB
+  for (const s of subtasks) {
+    const evs = events.get(s.id)
+    if (!evs) continue
+    evs.sort((a, b) => a.t - b.t)
+    const last = evs[evs.length - 1]
+    if (last.status !== s.status) evs.push({ t: now.getTime(), status: s.status })
+  }
+
+  // Hitung per hari: status subtask = event terakhir yang ≤ akhir hari tsb.
+  const counts = FLOW_STATUSES.map(() => dayKeys.map(() => 0))
+  for (const s of subtasks) {
+    const evs = events.get(s.id)
+    if (!evs || evs.length === 0) continue
+    let idx = 0
+    for (let d = 0; d < dayKeys.length; d++) {
+      const end = dayEnds[d]
+      while (idx + 1 < evs.length && evs[idx + 1].t <= end) idx += 1
+      if (evs[idx].t <= end) {
+        const si = FLOW_STATUSES.indexOf(evs[idx].status)
+        if (si >= 0) counts[si][d] += 1
+      }
+    }
+  }
+
+  return {
+    days: dayKeys,
+    series: FLOW_STATUSES.map((status, i) => ({ status, counts: counts[i] })),
+  }
+}

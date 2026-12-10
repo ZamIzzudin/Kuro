@@ -16,7 +16,17 @@ import type { SubtaskItem, TaskItem } from '@/lib/tasks'
 type SubtaskDetail = SubtaskItem & {
   task?: Pick<
     TaskItem,
-    'id' | 'title' | 'priority' | 'deadlineAt' | 'overdue' | 'status' | 'workType' | 'requester' | 'project'
+    | 'id'
+    | 'title'
+    | 'description'
+    | 'revisionNote'
+    | 'priority'
+    | 'deadlineAt'
+    | 'overdue'
+    | 'status'
+    | 'workType'
+    | 'requester'
+    | 'project'
   >
 }
 
@@ -56,7 +66,8 @@ export function SubtaskDetailSheet({
           <dl className="grid grid-cols-1 gap-x-5 gap-y-3.5 rounded-lg border border-line bg-surface-2/50 p-4 sm:grid-cols-2">
             {subtask.task && (
               <>
-                <InfoRow icon={<Layers className="h-3.5 w-3.5" />} label="Task Induk">
+                {/* Task induk: satu baris penuh agar judul panjang tetap terbaca (tooltip menyusul bila masih terpotong) */}
+                <InfoRow icon={<Layers className="h-3.5 w-3.5" />} label="Task Induk" full>
                   {subtask.task.title}
                 </InfoRow>
                 <InfoRow icon={<FolderKanban className="h-3.5 w-3.5" />} label="Project">
@@ -92,9 +103,33 @@ export function SubtaskDetailSheet({
             </p>
           </div>
 
+          {/* Catatan revisi task induk (konteks kenapa subtask dikembalikan) */}
+          {subtask.task?.revisionNote && (
+            <div className="rounded-lg border border-brand-1/20 bg-brand-soft/40 p-4">
+              <h4 className="mb-2 flex items-center gap-1.5 text-[12.5px] font-bold uppercase tracking-wide text-brand-1">
+                Catatan Revisi
+              </h4>
+              <p className="whitespace-pre-wrap text-[13px] text-ink-700">{subtask.task.revisionNote}</p>
+            </div>
+          )}
+
+          {/* Deskripsi task induk — user story & instruksi dari admin (dilihat freelancer) */}
+          {subtask.task?.description && (
+            <div>
+              <h4 className="mb-2 text-[12.5px] font-bold uppercase tracking-wide text-ink-500">
+                Deskripsi Task Induk
+              </h4>
+              <div className="rounded-lg bg-surface-2/60 px-4 py-3">
+                <Markdown>{subtask.task.description}</Markdown>
+              </div>
+            </div>
+          )}
+
           {subtask.description && (
             <div>
-              <h4 className="mb-2 text-[12.5px] font-bold uppercase tracking-wide text-ink-500">Deskripsi</h4>
+              <h4 className="mb-2 text-[12.5px] font-bold uppercase tracking-wide text-ink-500">
+                Deskripsi Subtask
+              </h4>
               <div className="rounded-lg bg-surface-2/60 px-4 py-3">
                 <Markdown>{subtask.description}</Markdown>
               </div>
@@ -156,19 +191,29 @@ function InfoRow({
   icon,
   label,
   children,
+  full,
 }: {
   icon: React.ReactNode
   label: string
   children: React.ReactNode
+  /** Bentang dua kolom (judul panjang tetap satu baris penuh) */
+  full?: boolean
 }) {
   return (
-    <div className="flex items-start gap-2">
-      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-1">
-        {icon}
-      </span>
-      <div className="min-w-0">
-        <dt className="text-[11.5px] font-bold uppercase tracking-wide text-ink-400">{label}</dt>
-        <dd className="truncate text-[13.5px] font-semibold text-ink-900">{children}</dd>
+    <div className={full ? 'sm:col-span-2' : undefined}>
+      <div className="flex items-start gap-2">
+        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-1">
+          {icon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <dt className="text-[11.5px] font-bold uppercase tracking-wide text-ink-400">{label}</dt>
+          <dd
+            className="truncate text-[13.5px] font-semibold text-ink-900"
+            title={typeof children === 'string' ? children : undefined}
+          >
+            {children}
+          </dd>
+        </div>
       </div>
     </div>
   )

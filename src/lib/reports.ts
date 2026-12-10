@@ -1,10 +1,9 @@
-// Kuro — rekap jam kerja bulanan (Fase 5 / F5)
+// Kuro — rekap jam kerja per rentang tanggal (Fase 5 / F5)
 // Rule #4: hanya entry dengan clock_out terisi; durasi dibulatkan ke bawah (menit).
 // Rule #5: pengelompokan hari memakai tanggal WIB; sesi dihitung pada tanggal clock in.
 import { db } from './db'
 import { formatInTimeZone } from 'date-fns-tz'
-import { TZ, wibLocalToDate } from './time'
-import type { Period } from './validators'
+import { TZ, periodLabel, rangeLabel, wibLocalToDate, wibYearMonth } from './time'
 
 export type ReportEntry = {
   id: string
@@ -56,8 +55,17 @@ export type ReportUser = {
   entries: ReportEntry[]
 }
 
+export type ReportPeriod = {
+  /** yyyy-MM-dd (WIB) — tanggal awal */
+  from: string
+  /** yyyy-MM-dd (WIB) — tanggal akhir */
+  to: string
+  /** label tampilan, mis. "November 2026" atau "01 Nov 2026 – 15 Nov 2026" */
+  label: string
+}
+
 export type ReportResponse = {
-  period: Period
+  period: ReportPeriod
   /** rentang tanggal WIB yang dicakup (yyyy-MM-dd) */
   range: { from: string; to: string }
   totalMinutes: number
@@ -84,14 +92,32 @@ function wibDate(date: Date): string {
 }
 
 /**
- * Rekap jam kerja bulanan per freelancer.
+ * Susun periode rekap dari query: prioritas `from`/`to` (rentang kustom),
+ * fallback ke `year`/`month`, terakhir default bulan berjalan (WIB).
+ */
+export function resolveReportPeriod(
+  q: { from?: string; to?: string; year?: number; month?: number },
+  now: Date = new Date()
+): ReportPeriod {
+  if (q.from && q.to) return { from: q.from, to: q.to, label: rangeLabel(q.from, q.to) }
+
+  const current = wibYearMonth(now)
+  const year = q.year ?? current.year
+  const month = q.month ?? current.month
+  const { fromDate, toDate } = monthRange(year, month)
+  return { from: fromDate, to: toDate, label: periodLabel(year, month) }
+}
+
+/**
+ * Rekap jam kerja per freelancer untuk rentang tanggal tertentu.
  * `userIds` kosong = semua freelancer aktif maupun nonaktif (admin sendiri dikecualikan).
  */
 export async function getReportSummary(
-  period: Period,
+  period: ReportPeriod,
   userIds: string[] = []
 ): Promise<ReportResponse> {
-  const { from, to, fromDate, toDate } = monthRange(period.year, period.month)
+  const from = wibLocalToDate(`${period.from}T00:00`)
+  const to = wibLocalToDate(`${period.to}T23:59`)
 
   const users = await db.user.findMany({
     where: {
@@ -253,7 +279,7 @@ export async function getReportSummary(
 
   return {
     period,
-    range: { from: fromDate, to: toDate },
+    range: { from: period.from, to: period.to },
     totalMinutes,
     users: result,
   }
